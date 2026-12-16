@@ -31,7 +31,7 @@ sc.cycles.sample_clamp_indirect = 3.0
 sc.cycles.use_adaptive_sampling = False
 sc.render.resolution_x, sc.render.resolution_y = RX, RY
 sc.render.fps = FPS
-sc.render.use_motion_blur = True; sc.render.motion_blur_shutter = 0.4
+sc.render.use_motion_blur = True; sc.render.motion_blur_shutter = 0.25
 sc.render.image_settings.file_format = 'PNG'
 try: sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'
 except Exception: pass
@@ -509,9 +509,16 @@ bmo = bpy.data.objects.new('balfill', bm_); bmo.location = (-1.0, RY1 + 0.6, 2.0
 # city windows fade out at "سیاهی ریشه کرده"
 for m in (M_CITY, M_CITYFAR):
     v = m.node_tree.nodes['EMS'].outputs[0]
-    for (t, e) in [(0, 0.9), (292.0, 0.9), (297.5, 0.03)]:
+    for (t, e) in [(0, 0.9), (292.0, 0.9), (297.5, 0.28)]:
         v.default_value = e; v.keyframe_insert('default_value', frame=int(round((t - T0) * FPS)) + 1)
 
+for (x, y) in [(101, 290), (101, 306), (101, 322), (101, 338)]:
+    L_ = bpy.data.lights.new('landl', 'AREA'); L_.size = 6.0; L_.energy = 0; L_.color = (1.0, 0.72, 0.5)
+    o_ = bpy.data.objects.new('landl', L_); o_.location = (x, y - 2.0, 3.5); sc.collection.objects.link(o_)
+    for (t, e) in [(0, 0), (286.0, 0), (290.0, 1400)]:
+        L_.energy = e; L_.keyframe_insert('energy', frame=int(round((t - T0) * FPS)) + 1)
+for (t, e) in [(0, 0.09), (286.0, 0.09), (296.0, 0.6)]:
+    moon.energy = e; moon.keyframe_insert('energy', frame=int(round((t - T0) * FPS)) + 1)
 # ======================================================================
 # LEAD CHARACTER
 # ======================================================================
@@ -534,7 +541,7 @@ lead((-0.75, 109.55, Z0), 0, 'headdown', 125.5, 142.0, 'lead_cage')
 lead((OX + 0.92, 2.55, BED_TOP2 - 0.8), 90, 'sitbed', 142.0, 188.5, 'lead_bed')
 lead((OX + 3.2, 24.8, 0.0), 0, 'smoke', 188.5, 214.0, 'lead_roof')
 lead((OX + 3.1, 33.35, 0.0), 0, 'rail', 214.0, 300.0, 'lead_parapet')
-lead((101.0, 343.2, -3.0), 0, 'stand', 326.0, 400.0, 'lead_end')
+lead((101.9, 337.4, -3.0), 0, 'stand', 326.0, 400.0, 'lead_end')
 
 # ======================================================================
 # LYRICS
@@ -574,14 +581,14 @@ def phrase(lines, times, origin, right, up, em, reds=(), gap=0.28, depth=0.13, l
 X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
 NX, NY, NZ = (-1, 0, 0), (0, -1, 0), (0, 0, -1)
 # lines 1-5: hand-placed (v4)
-phrase([['شب', 'که'], ['میشه']], [8.4, 9.22, 9.42], (0, 2.55, 0.0), X, Y, 0.62)
-phrase([['من'], ['مینویسم']], [10.3, 10.8], (CW, 3.75, 1.75), NY, Z, 0.55)
-phrase([['تو', 'بگیر'], ['بخواب،']], [12.26, 12.88, 13.48], (-CW, 4.55, 1.75), Y, Z, 0.52)
-phrase([['گفتم', 'که']], [14.46, 15.4], (0, 5.35, 0.0), X, Y, 0.62, reds=('گفتم', 'که'))
-phrase([['من', 'مالِ'], ['خواب', 'نیستم']], [16.16, 16.52, 16.76, 17.12], (1.6, 9.75, 1.2 + 1.02 * 0.42), X, Z, 0.42, reds=('خواب',))
-phrase([['شماره', 'یک'], ['بیداره']], [18.3, 19.06, 19.24], (RX1, 7.95, 2.2), NY, Z, 0.46, reds=('بیداره',))
-phrase([['شب', 'که', 'میشه'], ['بگو،']], [20.4, 21.24, 21.56, 22.16], (RX0, 8.6, 1.95), Y, Z, 0.52)
-phrase([['با', 'کی'], ['بخوابم؟']], [23.3, 23.62, 23.94], (-0.55, 8.75, 0.012), X, Y, 0.6, reds=('کی', 'بخوابم؟'))
+phrase([['شب', 'که'], ['میشه']], [8.93, 9.21, 9.37], (0, 2.55, 0.0), X, Y, 0.62)
+phrase([['من'], ['مینویسم']], [11.24, 11.46], (CW, 3.75, 1.75), NY, Z, 0.55)
+phrase([['تو', 'بگیر'], ['بخواب،']], [12.78, 12.9, 13.19], (-CW, 4.55, 1.75), Y, Z, 0.52)
+phrase([['گفتم', 'که']], [15.01, 15.5], (0, 5.35, 0.0), X, Y, 0.62, reds=('گفتم', 'که'))
+phrase([['من', 'مالِ'], ['خواب', 'نیستم']], [16.32, 16.53, 16.85, 17.15], (1.6, 9.75, 1.2 + 1.02 * 0.42), X, Z, 0.42, reds=('خواب',))
+phrase([['شماره', 'یک'], ['بیداره']], [18.67, 19.05, 19.19], (RX1, 7.95, 2.2), NY, Z, 0.46, reds=('بیداره',))
+phrase([['شب', 'که', 'میشه'], ['بگو،']], [20.78, 21.27, 21.47, 22.23], (RX0, 8.6, 1.95), Y, Z, 0.52)
+phrase([['با', 'کی'], ['بخوابم؟']], [23.37, 23.63, 23.97], (-0.55, 8.75, 0.012), X, Y, 0.6, reds=('کی', 'بخوابم؟'))
 
 LINES = {l['i']: l for l in json.load(open(ROOT + '/lines.json', encoding='utf-8'))}
 # kind: F floor, C ceiling, L wall facing +X, R wall facing -X, A wall facing -Y, B wall facing +Y,
@@ -594,9 +601,31 @@ BP = (P0 + 0.35, P1 - 0.35, PY0 + 0.35, PY1 - 0.3, 0.9, 2.45)
 BR = (RFX0 + 0.6, RFX1 - 0.6, RFY0 + 0.6, RFY1 - 0.6, 1.1, 8.0)
 BFLY = (60, 140, 30, 360, -2.0, 12.0)
 FLY = {}
+HERO = []   # (kind, centre) hero buildings carrying text in the fly-over
 for k, i in enumerate(range(56, 75)):
-    FLY[i] = ('SKY', (OX + (-1.4 if k % 2 else 1.4), 58.0 + 12.0 * k, 2.2 + 1.0 * ((k // 2) % 2)), 5.2, 0.85, [], BFLY)
+    y = 58.0 + 12.0 * k
+    pat = k % 4
+    if pat == 0:
+        FLY[i] = ('SKY', (OX + (-1.4 if k % 8 else 1.4), y, 2.2 + 1.0 * ((k // 2) % 2)), 5.2, 0.85, [], BFLY)
+    elif pat == 1:   # facade of a left hero tower, seen from the lane
+        HERO.append(('L', y)); FLY[i] = ('L', (OX - 5.0, y, 1.5), 5.0, 0.8, [], BFLY)
+    elif pat == 2:   # text lying on a low hero roof below the camera
+        HERO.append(('F', y)); FLY[i] = ('F', (OX + 1.0, y, -4.0 + 0.02), 5.2, 1.15, [], BFLY)
+    else:            # facade of a right hero tower
+        HERO.append(('R', y)); FLY[i] = ('R', (OX + 7.0, y, 1.5), 5.0, 0.8, [], BFLY)
 FLY[74] = ('SKY', (OX + 1.0, 58.0 + 12.0 * 18, 2.8), 6.0, 1.0, ['سیاهی'], BFLY)
+HERO = [h for h in HERO if h[1] < 58.0 + 12.0 * 18]
+for kind, y in HERO:
+    if kind == 'L':
+        bx((OX - 9.0, y, -20.0), (8.0, 9.0, 50.0), M_CITY, 'hero')
+    elif kind == 'R':
+        bx((OX + 11.0, y, -20.0), (8.0, 9.0, 50.0), M_CITY, 'hero')
+    else:
+        bx((OX + 1.0, y, -25.0), (10.0, 10.0, 42.0), M_CONC, 'hero')
+        for dx in (-4.9, 4.9):
+            bx((OX + 1.0 + dx, y, -3.5), (0.25, 10.0, 1.0), M_BRICK)
+        L_ = bpy.data.lights.new('herol', 'POINT'); L_.energy = 900; L_.color = (1.0, 0.7, 0.45)
+        o_ = bpy.data.objects.new('herol', L_); o_.location = (OX + 3.5, y - 3.0, -1.5); sc.collection.objects.link(o_)
 LAY = {
     6: ('C', (1.2, 9.25, RH), 1.8, 0.34, ['جهنم'], BA1),
     7: ('C', (-1.0, 7.9, RH), 1.9, 0.36, ['سقفمون'], BA1),
@@ -611,22 +640,22 @@ LAY = {
     16: ('L', (-AW, 40.0, Z0 + 2.3), 4.5, 0.7, ['اشک'], BAL),
     17: ('R', (AW, 44.5, Z0 + 2.2), 4.5, 0.75, [], BAL),
     18: ('A', (0, 59.98, Z0 + 4.7), 7.0, 0.85, ['یکی'], BAL),
-    19: ('L', (-TW, 65.5, Z0 + 1.65), 3.6, 0.42, ['معما'], BTU),
-    20: ('R', (TW, 70.0, Z0 + 1.65), 3.6, 0.42, ['کجایی'], BTU),
+    19: ('S', (-0.35, 65.5, Z0), 2.9, 0.48, ['معما'], BTU),
+    20: ('S', (0.35, 70.0, Z0), 2.9, 0.48, ['کجایی'], BTU),
     21: ('F', (0, 74.0, Z0), 3.6, 0.5, ['چرائه'], BTU),
     22: ('C', (0, 78.0, Z0 + TH), 2.0, 0.42, ['خاموش'], BTU),
-    23: ('L', (-TW, 82.0, Z0 + 1.65), 3.6, 0.42, [], BTU),
-    24: ('R', (TW, 86.0, Z0 + 1.65), 3.6, 0.42, ['هفته'], BTU),
+    23: ('S', (-0.35, 82.0, Z0), 2.9, 0.48, [], BTU),
+    24: ('S', (0.35, 86.0, Z0), 2.9, 0.48, ['هفته'], BTU),
     25: ('F', (0, 89.5, Z0), 3.6, 0.5, ['لعنتی', 'پلیدی'], BTU),
-    26: ('L', (-TW, 93.0, Z0 + 1.65), 3.6, 0.42, [], BTU),
-    27: ('R', (TW, 96.5, Z0 + 1.65), 3.6, 0.45, ['تَوهم'], BTU),
+    26: ('S', (-0.35, 93.0, Z0), 2.9, 0.48, [], BTU),
+    27: ('S', (0.35, 96.5, Z0), 2.9, 0.48, ['تَوهم'], BTU),
     28: ('F', (0, 98.8, Z0), 3.6, 0.5, ['سایه'], BTU),
-    29: ('L', (-TW, 102.0, Z0 + 1.7), 3.4, 0.5, ['فحش'], BTU),
-    30: ('R', (TW, 104.0, Z0 + 1.7), 3.4, 0.5, [], BTU),
-    31: ('L', (-TW, 106.3, Z0 + 1.7), 3.0, 0.42, ['خدا'], BTU),
-    32: ('F', (0, 105.6, Z0), 3.4, 0.75, 'ALL', BTU),
-    33: ('A', (0, 111.98, Z0 + 1.55), 3.8, 0.36, ['اطمینان'], BTU, (0, 108.0, Z0 + 1.55)),
-    34: ('F', (0, 109.0, Z0), 2.4, 0.34, ['قفس'], BTU, (0.0, 107.45, Z0 + 2.35)),
+    29: ('L', (-TW, 102.0, Z0 + 1.7), 3.2, 0.52, ['فحش'], BTU),
+    30: ('R', (TW, 104.0, Z0 + 1.7), 3.2, 0.52, [], BTU),
+    31: ('L', (-TW, 106.3, Z0 + 1.7), 3.0, 0.5, ['خدا'], BTU),
+    32: ('F', (0, 105.6, Z0), 3.0, 0.55, 'ALL', BTU),
+    33: ('A', (0, 111.98, Z0 + 1.55), 3.6, 0.5, ['اطمینان'], BTU, (0, 107.6, Z0 + 1.55)),
+    34: ('F', (0, 109.0, Z0), 2.6, 0.46, ['قفس'], BTU, (0.0, 107.2, Z0 + 2.45)),
     35: ('F', (OX - 0.6, 1.5, 0), 2.2, 0.55, [], BP),
     36: ('L', (P0, 3.2, 1.75), 2.0, 0.36, ['خستگی'], BP),
     37: ('C', (OX - 0.3, 3.4, PH), 1.8, 0.34, [], BP),
@@ -673,6 +702,7 @@ def wrap(words, em, wmax, gap=0.28):
     width = max(sum(G[x]['w'] * em for x in l) + gap * em * (len(l) - 1) for l in lines)
     return lines, width
 
+LINEOBJ = {}
 SHOTS = []  # (line, anchor centre, normal, width, height, bounds, cam override)
 for i in range(6, 83):
     l = LINES[i]; spec = LAY[i]
@@ -690,7 +720,9 @@ for i in range(6, 83):
         centre = centre + Vector((0, 0, hgt / 2 + 0.06))
     origin = centre + upv * ((n - 1) * lh * em / 2) - upv * (0.25 * em) + upv * (0.25 * em) - upv * 0.0
     origin = centre + upv * ((n - 1) * lh * em / 2 - 0.25 * em)
+    _n0 = len(WORDS)
     phrase(lines, times, origin, right, up, em, reds=() if reds == 'ALL' else tuple(reds), allred=(reds == 'ALL'), offs=1.0)
+    LINEOBJ[i] = (kind, [w for w, _ in WORDS[_n0:]], centre)
     SHOTS.append((i, centre, Vector(NORM[kind]), width, hgt, bnd, camo, kind, times))
 
 for ob, t in WORDS:
@@ -699,6 +731,33 @@ for ob, t in WORDS:
         ob.scale = (s, s, s); ob.keyframe_insert('scale', frame=f)
     if f0 - 3 > 1:
         ob.scale = (0, 0, 0); ob.keyframe_insert('scale', frame=1)
+
+# ---- v6: hide free-standing words once their shot is over (camera flies through them otherwise)
+HIDE = {}
+for i, (kind, obs, centre) in LINEOBJ.items():
+    if kind in ('S', 'SKY', 'SX') and i + 1 in LINES and i not in (55, 74):
+        tn = LINES[i + 1]['times'][0]
+        HIDE[i] = tn - 0.75
+        f1 = int(round((tn - 0.85 - T0) * FPS)) + 1; f2 = f1 + 6
+        for ob in obs:
+            ob.scale = (1, 1, 1); ob.keyframe_insert('scale', frame=f1)
+            ob.scale = (0, 0, 0); ob.keyframe_insert('scale', frame=f2)
+# ---- v6: lead stands in front of each tunnel sign, looking at it
+for i in (19, 20, 23, 24, 26, 27):
+    kind, obs, c = LINEOBJ[i]
+    ta = LINES[i]['times'][0] - 0.6; tb = LINES[i + 1]['times'][0] - 0.7
+    lead((-0.95 if c.x > 0 else 0.95, c.y - 1.2, Z0), 0, 'stand', ta, tb, f'lead_tun{i}')
+# ---- v6: last line drops away, title lands on the final roof
+for ob in LINEOBJ[82][1]:
+    f1 = int(round((331.0 - T0) * FPS)) + 1
+    ob.scale = (1, 1, 1); ob.keyframe_insert('scale', frame=f1)
+    ob.scale = (0, 0, 0); ob.keyframe_insert('scale', frame=f1 + 10)
+_n0 = len(WORDS)
+phrase([['شب', 'که', 'میشه']], [333.2, 333.6, 334.0], (101.0, 340.6, -3.0 + 0.02), X, Y, 1.7, allred=True)
+for ob, t in WORDS[_n0:]:
+    f0 = int(round((t - T0) * FPS)) + 1
+    for f, sc_ in [(1, 0.0), (f0 - 3, 0.0), (f0 + 3, 1.12), (f0 + 7, 1.0)]:
+        ob.scale = (sc_, sc_, sc_); ob.keyframe_insert('scale', frame=max(1, f))
 
 # ======================================================================
 # CAMERA
@@ -744,7 +803,7 @@ def cam_for(centre, nrm, width, hgt, bnd, kind):
     c = Vector(centre)
     if kind in ('F', 'BF'):
         if kind == 'BF':
-            p = c + Vector((-0.55, -0.15, 1.55))
+            p = c + Vector((-1.05, -0.1, 1.25))
         else:
             back = max(1.2, 0.72 * width); up = min(max(0.85 * width, 1.45), 3.6)
             p = c + Vector((0, -back, up))
@@ -798,7 +857,7 @@ for idx, (i, centre, nrm, width, hgt, bnd, camo, kind, times) in enumerate(SHOTS
     mode = 'cut' if i in CUTS else 'move'
     K.append((tA, tuple(p), tuple(tg), mode))
     p2 = p + (tg - p) * (0.10 if kind != 'SKY' else 0.18)
-    if i == 82: p2 = p + Vector((0, -2.0, 3.0))
+    if i == 82: p2 = p + Vector((0, 1.6, -1.0))
     K.append((tB, tuple(p2), tuple(tg), 'hold'))
     last = tB
 K.sort(key=lambda k: k[0])
