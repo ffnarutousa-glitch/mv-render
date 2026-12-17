@@ -46,9 +46,9 @@ def tex_mat(name, tex, scale=0.5, tint=None, tint_low=None, split_z=None, rough=
     m = bpy.data.materials.new(name); m.use_nodes = True
     nt = m.node_tree; N = nt.nodes; L = nt.links
     bsdf = N['Principled BSDF']
-    tc = N.new('ShaderNodeTexCoord'); mp = N.new('ShaderNodeMapping')
+    tc = N.new('ShaderNodeNewGeometry'); mp = N.new('ShaderNodeMapping')   # v7: world-space mapping (no stretch on scaled boxes)
     mp.inputs['Scale'].default_value = (scale, scale, scale)
-    L.new(tc.outputs['Object'], mp.inputs['Vector'])
+    L.new(tc.outputs['Position'], mp.inputs['Vector'])
     def img(fn, color=True):
         n = N.new('ShaderNodeTexImage'); n.image = bpy.data.images.load(f'{A}/t/{tex}/{fn}.jpg')
         if not color: n.image.colorspace_settings.name = 'Non-Color'
@@ -182,12 +182,31 @@ def city_mat(name, wall_tex=True):
     wn = N.new('ShaderNodeTexWhiteNoise'); wn.noise_dimensions = '3D'; L.new(cv.outputs[0], wn.inputs['Vector'])
     lit = math('GREATER_THAN', wn.outputs['Value'], 0.6)
     ramp = N.new('ShaderNodeValToRGB'); L.new(wn.outputs['Value'], ramp.inputs[0])
-    ramp.color_ramp.elements[0].position = 0.6; ramp.color_ramp.elements[0].color = (1.0, 0.55, 0.25, 1)
-    ramp.color_ramp.elements[1].position = 1.0; ramp.color_ramp.elements[1].color = (0.55, 0.7, 1.0, 1)
+    ramp.color_ramp.elements[0].position = 0.6; ramp.color_ramp.elements[0].color = (1.0, 0.45, 0.16, 1)
+    ramp.color_ramp.elements[1].position = 1.0; ramp.color_ramp.elements[1].color = (1.0, 0.8, 0.5, 1)
     ems = N.new('ShaderNodeValue'); ems.name = 'EMS'; ems.outputs[0].default_value = 0.9
     var = math('ADD', 0.25, math('MULTIPLY', math('FRACT', math('MULTIPLY', wn.outputs['Value'], 7.31)), 0.9))
     strength = math('MULTIPLY', math('MULTIPLY', math('MULTIPLY', win, lit), ems.outputs[0]), var)
-    L.new(ramp.outputs['Color'], bsdf.inputs['Emission Color']); L.new(strength, bsdf.inputs['Emission Strength'])
+    # v7: curtains / blinds - break each lit window with soft vertical folds and a darker lower half
+    nz = N.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 2.2; nz.inputs['Detail'].default_value = 1.0
+    sv = N.new('ShaderNodeCombineXYZ'); L.new(math('MULTIPLY', math('ADD', sep.outputs['X'], sep.outputs['Y']), 3.0), sv.inputs[0]); L.new(oi.outputs['Random'], sv.inputs[1]); L.new(math('MULTIPLY', vz, 0.3), sv.inputs[2])
+    L.new(sv.outputs[0], nz.inputs['Vector'])
+    curt = math('ADD', 0.25, math('MULTIPLY', nz.outputs['Fac'], 1.1))
+    curt = math('MULTIPLY', curt, math('ADD', 0.55, math('MULTIPLY', fv, 0.75)))
+    strength = math('MULTIPLY', strength, curt)
+    # v7: some windows are TVs - cold blue light flickering per window over time
+    tvt = N.new('ShaderNodeValue'); tvt.name = 'TVT'; tvt.outputs[0].default_value = 0.0
+    cv2 = N.new('ShaderNodeVectorMath'); cv2.operation = 'SCALE'; L.new(cv.outputs[0], cv2.inputs[0]); cv2.inputs['Scale'].default_value = 1.37
+    wn2 = N.new('ShaderNodeTexWhiteNoise'); wn2.noise_dimensions = '3D'; L.new(cv2.outputs[0], wn2.inputs['Vector'])
+    tvsel = math('MULTIPLY', math('GREATER_THAN', wn2.outputs['Value'], 0.9), math('LESS_THAN', wn.outputs['Value'], 0.6))
+    wn3 = N.new('ShaderNodeTexWhiteNoise'); wn3.noise_dimensions = '4D'; L.new(cv.outputs[0], wn3.inputs['Vector'])
+    L.new(math('FLOOR', math('MULTIPLY', tvt.outputs[0], 5.0)), wn3.inputs['W'])
+    flick = math('ADD', 0.35, math('MULTIPLY', wn3.outputs['Value'], 0.9))
+    tvs = math('MULTIPLY', math('MULTIPLY', math('MULTIPLY', win, tvsel), flick), ems.outputs[0])
+    strength = math('ADD', strength, tvs)
+    mixe = N.new('ShaderNodeMix'); mixe.data_type = 'RGBA'; L.new(tvsel, mixe.inputs['Factor'])
+    L.new(ramp.outputs['Color'], mixe.inputs['A']); mixe.inputs['B'].default_value = (0.35, 0.55, 1.0, 1)
+    L.new(mixe.outputs['Result'], bsdf.inputs['Emission Color']); L.new(strength, bsdf.inputs['Emission Strength'])
     # dark glass in window cells
     mixc = N.new('ShaderNodeMix'); mixc.data_type = 'RGBA'
     L.new(win, mixc.inputs['Factor'])
@@ -328,9 +347,74 @@ for i, col in enumerate([(0.5, 0.1, 0.1), (0.15, 0.2, 0.4), (0.8, 0.78, 0.7)]):
     bx((OX + 6, 9.5 + i * 1.3, 1.45), (0.01, 0.8, 0.65), flat_mat(f'cloth{i}', col, 0.9))
 
 # city blocks around rooftop and along the fly path (procedural windows)
+# v7: Tehran detail - balconies with railings and coolers on lane-facing facades, roof parapets,
+# water tanks, evaporative coolers, dishes, antennas; power lines; a street with moving cars below the lane.
 rngc = np.random.default_rng(3)
-def building(cx, cy, sx, sy, top, mat=M_CITY, base=-45.0):
+M_COOL = flat_mat('cooler', (0.55, 0.56, 0.55), 0.45)
+M_TANKY = flat_mat('tank_y', (0.62, 0.55, 0.30), 0.5)
+M_DISH = flat_mat('dish2', (0.72, 0.72, 0.70), 0.4)
+M_SLAB = tex_mat('slab', 'concrete_floor_02', 0.4, (0.70, 0.66, 0.60), rough=0.85)
+MERGE_MATS = [M_SLAB, M_BAR, M_COOL, M_TANKY, M_DISH, M_METAL]
+class Merge:
+    def __init__(s): s.bm = bmesh.new()
+    def box(s, c, sz, mi):
+        r = bmesh.ops.create_cube(s.bm, size=1.0, matrix=Matrix.Translation(Vector(c)) @ Matrix.Diagonal((*sz, 1.0)))
+        for f in {f for v in r['verts'] for f in v.link_faces}: f.material_index = mi
+    def cyl(s, c, r_, h, mi, seg=12, rot=None):
+        M_ = Matrix.Translation(Vector(c)) @ (rot or Matrix.Identity(4))
+        r = bmesh.ops.create_cone(s.bm, cap_ends=True, segments=seg, radius1=r_, radius2=r_, depth=h, matrix=M_)
+        for f in {f for v in r['verts'] for f in v.link_faces}: f.material_index = mi
+    def done(s, name):
+        me = bpy.data.meshes.new(name); s.bm.to_mesh(me); s.bm.free()
+        for m in MERGE_MATS: me.materials.append(m)
+        ob = bpy.data.objects.new(name, me); sc.collection.objects.link(ob); return ob
+MG = Merge()
+BLD = []   # (cx, cy, sx, sy, top) for rooftop signs etc.
+def roof_clutter(cx, cy, sx, sy, top, dense=1.0):
+    # parapet
+    for (c, s_) in [((cx, cy - sy / 2 + 0.1, top + 0.3), (sx, 0.2, 0.6)), ((cx, cy + sy / 2 - 0.1, top + 0.3), (sx, 0.2, 0.6)),
+                    ((cx - sx / 2 + 0.1, cy, top + 0.3), (0.2, sy, 0.6)), ((cx + sx / 2 - 0.1, cy, top + 0.3), (0.2, sy, 0.6))]:
+        MG.box(c, s_, 0)
+    for _ in range(int(rngc.integers(1, 4) * dense)):
+        x, y = cx + rngc.uniform(-sx / 2 + 1, sx / 2 - 1), cy + rngc.uniform(-sy / 2 + 1, sy / 2 - 1)
+        k = rngc.random()
+        if k < 0.4:   # evaporative cooler with duct
+            MG.box((x, y, top + 0.5), (0.95, 0.95, 1.0), 2); MG.box((x, y + 0.75, top + 0.35), (0.45, 0.6, 0.45), 2)
+        elif k < 0.75:  # water tank on stand
+            MG.box((x, y, top + 0.2), (1.1, 1.1, 0.4), 0); MG.cyl((x, y, top + 1.05), 0.5, 1.3, 3)
+        else:          # dish + antenna
+            MG.cyl((x, y, top + 0.6), 0.03, 1.2, 5, 6)
+            MG.cyl((x, y + 0.1, top + 1.25), 0.4, 0.06, 4, 16, Matrix.Rotation(1.1, 4, 'X'))
+    if rngc.random() < 0.5:
+        x, y = cx + rngc.uniform(-sx / 3, sx / 3), cy + rngc.uniform(-sy / 3, sy / 3)
+        MG.cyl((x, y, top + 2.0), 0.025, 4.0, 5, 6)
+        MG.box((x, y, top + 3.6), (0.02, 1.2, 0.02), 5); MG.box((x, y, top + 3.2), (0.02, 0.9, 0.02), 5)
+
+def balconies(fx, nx, cy, sy, top):
+    """balcony slabs + railings (+ some coolers) on a facade at x=fx with outward normal nx (+1/-1)"""
+    for z0 in np.arange(math.floor((top - 15) / 3) * 3, top - 1.5, 3.0):
+        n0 = math.ceil((cy - sy / 2 + fx) / 2.6 - 0.5); n1 = math.floor((cy + sy / 2 + fx) / 2.6 - 0.5)
+        for n in range(n0, n1 + 1):
+            yc = 2.6 * (n + 0.5) - fx
+            if abs(yc - cy) > sy / 2 - 1.2 or rngc.random() > 0.38: continue
+            z = z0 + 0.78
+            MG.box((fx + nx * 0.45, yc, z), (0.9, 2.1, 0.12), 0)
+            MG.box((fx + nx * 0.88, yc, z + 0.5), (0.03, 2.1, 0.9), 1)
+            for sgn in (-1, 1): MG.box((fx + nx * 0.45, yc + sgn * 1.03, z + 0.5), (0.9, 0.03, 0.9), 1)
+            if rngc.random() < 0.35: MG.box((fx + nx * 0.42, yc + 0.55, z + 0.45), (0.6, 0.6, 0.7), 2)
+
+def building(cx, cy, sx, sy, top, mat=M_CITY, base=-45.0, face=0, clutter=True, cap=True):
     bx((cx, cy, (top + base) / 2), (sx, sy, top - base), mat, 'bld')
+    if cap: MG.box((cx, cy, top + 0.03), (sx - 0.02, sy - 0.02, 0.06), 0)   # concrete roof, not brick
+    BLD.append((cx, cy, sx, sy, top))
+    if clutter: roof_clutter(cx, cy, sx, sy, top)
+    if face: balconies(cx - face * sx / 2, -face, cy, sy, top)
+
+# hero rows for the fly-over story (line, kind, y)
+HPLAN = dict(zip(range(56, 75), ['F', 'L', 'F', 'SKY', 'R', 'F', 'L', 'SKY', 'F', 'F', 'R', 'SKY', 'F', 'L', 'F', 'R', 'SKY', 'F', 'SKY']))
+HROWS = [(i, HPLAN[i], 58.0 + 12.0 * k) for k, i in enumerate(range(56, 75))]
+def near_hero(side, y):
+    return any(abs(y - hy) < 10.5 and ((kd == 'L' and side < 0) or (kd == 'R' and side > 0)) for _, kd, hy in HROWS)
 # ring near rooftop (below parapet level)
 for i in range(70):
     a = rngc.uniform(0, 2 * math.pi); r = rngc.uniform(22, 70)
@@ -342,17 +426,67 @@ for y in np.arange(38, 380, 11):
     for side in (-1, 1):
         for k in range(3):
             cx = OX + 1 + side * (12 + k * 13 + rngc.uniform(-2, 2))
-            building(cx, y + rngc.uniform(-2, 2), rngc.uniform(8, 12), rngc.uniform(7, 10), rngc.uniform(-8, 12))
+            yy = y + rngc.uniform(-2, 2); sx_, sy_ = rngc.uniform(8, 12), rngc.uniform(7, 10)
+            top = rngc.uniform(-8, 12)
+            if k == 0 and near_hero(side, yy):
+                top = min(top, -9.0)        # keep the hero facade clear: this block becomes a low one
+            building(cx, yy, sx_, sy_, top, face=(side if k == 0 else 0), clutter=(k < 2))
 # landing roofs for final chorus (tops at z=-3)
 LAND = [(101, 288), (99, 296), (103, 303), (100, 310), (102, 317), (100, 324), (102, 331), (101, 339)]
 for (x, y) in [(101, 290), (101, 306), (101, 322), (101, 338)]:
-    building(x, y, 9.5, 14.5, -3.0)
+    building(x, y, 9.5, 14.5, -3.0, clutter=False)
     for k, (dx, dy) in enumerate([(-4.5, 0), (4.5, 0)]):
         bx((x + dx, y + dy, -2.5), (0.25, 14.5, 1.0), M_BRICK)
+    # clutter along the far end, away from the text lane
+    MG.box((x - 3.2, y + 5.6, -2.5), (0.95, 0.95, 1.0), 2); MG.cyl((x + 3.0, y + 5.4, -1.95), 0.5, 1.3, 3)
+    MG.box((x + 3.0, y + 5.4, -2.8), (1.1, 1.1, 0.4), 0)
+# street with moving cars far below the lane + street lights
+horiz(-14.0, OX - 5.0, OX + 7.0, 30.0, 395.0, M_ASPH, True)
+bx((OX - 4.4, 212.0, -13.9), (1.2, 365.0, 0.2), M_CONC); bx((OX + 6.4, 212.0, -13.9), (1.2, 365.0, 0.2), M_CONC)
+M_HEAD = emit_mat('headl', (1.0, 0.92, 0.8), 25.0); M_TAIL = emit_mat('taill', (1.0, 0.08, 0.05), 18.0)
+M_CARB = flat_mat('carbody', (0.05, 0.05, 0.06), 0.3)
+M_STL = emit_mat('stlamp', (1.0, 0.62, 0.3), 30.0)
+for y in np.arange(34, 395, 13.0):
+    sxl = OX - 4.2 if int(y) % 2 else OX + 6.2
+    cyl('stpole', (sxl, y, -11.5), 0.06, 5.0, M_METAL, 8)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.22, location=(sxl + (0.6 if sxl < OX else -0.6), y, -9.1), segments=12, ring_count=6)
+    bpy.context.active_object.data.materials.append(M_STL)
+for y in np.arange(40, 395, 39.0):
+    L_ = bpy.data.lights.new('stl', 'POINT'); L_.energy = 600; L_.color = (1.0, 0.62, 0.32); L_.shadow_soft_size = 0.3
+    o_ = bpy.data.objects.new('stl', L_); o_.location = (OX + 1.0, y, -9.5); sc.collection.objects.link(o_)
+CARS = []
+SPAN, PER = 380.0, 32.0 * FPS
+for c in range(34):
+    dirn = 1 if c % 2 == 0 else -1
+    lane_x = OX + (2.6 if dirn > 0 else -0.6)
+    car = bx((lane_x, 0, -13.3), (1.8, 4.2, 1.1), M_CARB, 'car')
+    for sx_ in (-0.6, 0.6):
+        f_ = bx((lane_x + sx_, 2.11 * dirn, -13.3), (0.32, 0.02, 0.14), M_HEAD, 'hl'); f_.parent = car; f_.location = (sx_ / 1.8, 0.502 * dirn, 0.05)
+        f_.scale = (0.32 / 1.8, 0.02 / 4.2, 0.14 / 1.1)
+        b_ = bx((lane_x + sx_, -2.11 * dirn, -13.3), (0.3, 0.02, 0.12), M_TAIL, 'tl'); b_.parent = car; b_.location = (sx_ / 1.8, -0.502 * dirn, 0.1)
+        b_.scale = (0.3 / 1.8, 0.02 / 4.2, 0.12 / 1.1)
+    ph_ = rngc.uniform(0, 1) * PER
+    y0, y1 = (25.0, 25.0 + SPAN) if dirn > 0 else (25.0 + SPAN, 25.0)
+    car.location.y = y0; car.keyframe_insert('location', index=1, frame=int(1 - ph_))
+    car.location.y = y1; car.keyframe_insert('location', index=1, frame=int(1 - ph_ + PER))
+    fc = car.animation_data.action.fcurves.find('location', index=1)
+    for kp in fc.keyframe_points: kp.interpolation = 'LINEAR'
+    fc.modifiers.new('CYCLES')
+# power lines sagging across the lane
+M_WIRE = flat_mat('wire', (0.01, 0.01, 0.01), 0.6)
+for y in np.arange(47, 380, 23.0):
+    for zz, dy in [(-7.0, 0.0), (-7.4, 0.5)]:
+        cu = bpy.data.curves.new('wire', 'CURVE'); cu.dimensions = '3D'; cu.bevel_depth = 0.018; cu.bevel_resolution = 1
+        sp_ = cu.splines.new('POLY'); xs_ = np.linspace(OX - 8, OX + 10, 13); sp_.points.add(len(xs_) - 1)
+        for j_, x_ in enumerate(xs_):
+            u_ = (x_ - (OX + 1)) / 9.0
+            sp_.points[j_].co = (x_, y + dy + 0.6 * u_, zz - 1.1 * (1 - u_ * u_), 1)
+        w_ = bpy.data.objects.new('wire', cu); sc.collection.objects.link(w_); cu.materials.append(M_WIRE)
+MG.done('citydetail')
 # far skyline ring + Milad tower + Alborz silhouette
 for i in range(160):
     a = rngc.uniform(0, 2 * math.pi); r = rngc.uniform(180, 320)
-    building(OX + r * math.cos(a), 120 + r * math.sin(a), rngc.uniform(10, 25), rngc.uniform(10, 25), rngc.uniform(-20, 25), M_CITYFAR, -60)
+    building(OX + r * math.cos(a), 120 + r * math.sin(a), rngc.uniform(10, 25), rngc.uniform(10, 25), rngc.uniform(-20, 25), M_CITYFAR, -60, clutter=False, cap=False)
 MT = (OX + 70, 460.0)
 cyl('milad_shaft', (MT[0], MT[1], 40), 3.0, 170, flat_mat('mil', (0.25, 0.25, 0.27), 0.5))
 bpy.ops.mesh.primitive_uv_sphere_add(radius=14, location=(MT[0], MT[1], 105), segments=32, ring_count=16)
@@ -390,6 +524,40 @@ def dims(name):
     for o in [r] + list(r.children_recursive): bpy.data.objects.remove(o, do_unlink=True)
     return d
 
+# ---- camera framing helpers (moved from body_cam for v7 fit check)
+def clampb(p, b):
+    return Vector((min(max(p.x, b[0]), b[1]), min(max(p.y, b[2]), b[3]), min(max(p.z, b[4]), b[5])))
+
+def cam_for(centre, nrm, width, hgt, bnd, kind):
+    d = min(max(1.05 * max(width, hgt * 1.7) + 0.35, 1.25), 11.0)
+    c = Vector(centre)
+    if kind in ('F', 'BF'):
+        if kind == 'BF':
+            p = c + Vector((-1.05, -0.1, 1.25))
+        else:
+            back = max(1.2, 0.72 * width); up = min(max(0.85 * width, 1.45), 3.6)
+            p = c + Vector((0, -back, up))
+        tg = c + Vector((0, 0.15, 0)) if kind == 'F' else c
+        return clampb(p, bnd), tg
+    if kind == 'C':
+        return clampb(c + Vector((0, -0.55 * width - 0.2, -1.45)), bnd), c
+    if kind in ('L', 'R'):
+        s = 1 if kind == 'L' else -1
+        p = c + Vector((s * d, -0.3 * d, -0.05))
+        q = clampb(p, bnd)
+        lost = abs(p.x - q.x)
+        q.y -= lost * 0.9
+        return clampb(q, bnd), c
+    if kind in ('A', 'S', 'SKY'):
+        p = c + Vector((0, -d, 0.25 if kind != 'SKY' else 0.35))
+        return clampb(p, bnd), c
+    if kind == 'B':
+        return clampb(c + Vector((0, d, 0)), bnd), c
+    if kind == 'SX':
+        return clampb(c + Vector((-d, 0, 0.5)), bnd), c
+    return clampb(c - Vector(nrm) * -d, bnd), c
+
+
 # ======================================================================
 # PROPS
 # ======================================================================
@@ -415,7 +583,7 @@ for k in range(6):
 # phone (screen glows) + ashtray on nightstand
 ph = bx((OX + 0.25, 4.25, n2hi.z + 0.005), (0.075, 0.155, 0.009), flat_mat('phone', (0.02, 0.02, 0.02), 0.2), 'phone')
 quad('screen', [(OX + 0.218, 4.18, n2hi.z + 0.0101), (OX + 0.282, 4.18, n2hi.z + 0.0101), (OX + 0.282, 4.32, n2hi.z + 0.0101), (OX + 0.218, 4.32, n2hi.z + 0.0101)],
-     emit_mat('scr', (0.75, 0.85, 1.0), 3.0))
+     emit_mat('scr', (0.55, 0.7, 1.0), 1.1))
 cyl('ashtray', (OX + 0.5, 4.2, n2hi.z + 0.015), 0.065, 0.03, flat_mat('ash', (0.1, 0.11, 0.12), 0.15), 24)
 for k in range(4):
     b_ = cyl('butt', (OX + 0.48 + 0.02 * k, 4.19 + 0.012 * (k % 2), n2hi.z + 0.035), 0.0045, 0.03, flat_mat('buttw', (0.85, 0.8, 0.7), 0.6), 8)
@@ -509,15 +677,27 @@ bmo = bpy.data.objects.new('balfill', bm_); bmo.location = (-1.0, RY1 + 0.6, 2.0
 # city windows fade out at "سیاهی ریشه کرده"
 for m in (M_CITY, M_CITYFAR):
     v = m.node_tree.nodes['EMS'].outputs[0]
-    for (t, e) in [(0, 0.9), (292.0, 0.9), (297.5, 0.28)]:
+    for (t, e) in [(0, 0.62), (292.0, 0.62), (297.5, 0.2)]:
         v.default_value = e; v.keyframe_insert('default_value', frame=int(round((t - T0) * FPS)) + 1)
 
+for m in (M_CITY, M_CITYFAR):
+    v = m.node_tree.nodes['TVT'].outputs[0]
+    for f_ in (1, NF):
+        v.default_value = (f_ - 1) / FPS; v.keyframe_insert('default_value', frame=f_)
+    for fc in m.node_tree.animation_data.action.fcurves:
+        if 'TVT' in fc.data_path:
+            for kp in fc.keyframe_points: kp.interpolation = 'LINEAR'
 for (x, y) in [(101, 290), (101, 306), (101, 322), (101, 338)]:
     L_ = bpy.data.lights.new('landl', 'AREA'); L_.size = 6.0; L_.energy = 0; L_.color = (1.0, 0.72, 0.5)
-    o_ = bpy.data.objects.new('landl', L_); o_.location = (x, y - 2.0, 3.5); sc.collection.objects.link(o_)
-    for (t, e) in [(0, 0), (286.0, 0), (290.0, 1400)]:
+    o_ = bpy.data.objects.new('landl', L_); o_.location = (x, y - 2.0, 2.5); sc.collection.objects.link(o_)
+    # v7: a motivated bare bulb on a pole at each landing roof
+    cyl('lpole', (x - 3.9, y - 4.0, -1.8), 0.035, 2.4, M_METAL, 8)
+    _b, _g = bulb('lbulb', (x - 3.6, y - 4.0, -0.62), 0, color=(1.0, 0.66, 0.38), glow=9.0)
+    for (t, e) in [(0, 0), (286.0, 0), (288.5, 160)]:
+        _b.data.energy = e; _b.data.keyframe_insert('energy', frame=int(round((t - T0) * FPS)) + 1)
+    for (t, e) in [(0, 0), (286.0, 0), (290.0, 380)]:
         L_.energy = e; L_.keyframe_insert('energy', frame=int(round((t - T0) * FPS)) + 1)
-for (t, e) in [(0, 0.09), (286.0, 0.09), (296.0, 0.6)]:
+for (t, e) in [(0, 0.09), (286.0, 0.09), (296.0, 0.32)]:
     moon.energy = e; moon.keyframe_insert('energy', frame=int(round((t - T0) * FPS)) + 1)
 # ======================================================================
 # LEAD CHARACTER
@@ -540,6 +720,9 @@ for k, (x, y) in enumerate([(-1.0, 100.6), (0.95, 101.6), (0.0, 103.2)]):
 lead((-0.75, 109.55, Z0), 0, 'headdown', 125.5, 142.0, 'lead_cage')
 lead((OX + 0.92, 2.55, BED_TOP2 - 0.8), 90, 'sitbed', 142.0, 188.5, 'lead_bed')
 lead((OX + 3.2, 24.8, 0.0), 0, 'smoke', 188.5, 214.0, 'lead_roof')
+for _p, _e, _c in [((OX + 3.4, 26.4, 2.3), 160, (0.55, 0.7, 1.0)), ((OX + 5.2, 24.2, 1.2), 25, (1.0, 0.6, 0.35))]:
+    _L = bpy.data.lights.new('roofrim', 'POINT'); _L.energy = _e; _L.color = _c; _L.shadow_soft_size = 0.2
+    _o = bpy.data.objects.new('roofrim', _L); _o.location = _p; sc.collection.objects.link(_o)
 lead((OX + 3.1, 33.35, 0.0), 0, 'rail', 214.0, 300.0, 'lead_parapet')
 lead((101.9, 337.4, -3.0), 0, 'stand', 326.0, 400.0, 'lead_end')
 
@@ -550,7 +733,12 @@ M_TXT.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_val
 M_RED.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = 0.75
 G = json.load(open(ROOT + '/glyphs.json', encoding='utf-8'))
 WORDS = []
-def phrase(lines, times, origin, right, up, em, reds=(), gap=0.28, depth=0.13, lh=1.02, allred=False, offs=1.0):
+SIGNS = []
+# v7: chorus hook words glow like a buzzing warm neon tube, pulsing on the beat
+M_NEON = flat_mat('neon', (1.0, 0.86, 0.72), 0.4, emit=1.1, ecol=(1.0, 0.78, 0.6))
+CHORUS_LINES = set(range(9, 18)) | set(range(48, 56)) | set(range(75, 83))
+HOOK = ('شب', 'که', 'میشه')
+def phrase(lines, times, origin, right, up, em, reds=(), gap=0.28, depth=0.13, lh=1.02, allred=False, offs=1.0, mat=None, register=True, neon=()):
     right, up = Vector(right).normalized(), Vector(up).normalized()
     nrm = right.cross(up)
     rot = Matrix((right, up, nrm)).transposed().to_4x4()
@@ -573,10 +761,11 @@ def phrase(lines, times, origin, right, up, em, reds=(), gap=0.28, depth=0.13, l
                         s_.points[i].co = ((x - wd / 2) * em, (y - 0.25) * em, 0, 1)
                     s_.use_cyclic_u = True
             ob = bpy.data.objects.new('L_' + w, cu); sc.collection.objects.link(ob)
-            ob.data.materials.append(M_RED if (allred or w in reds) else M_TXT)
+            ob.data.materials.append(mat if mat is not None else (M_RED if (allred or w in reds) else (M_NEON if w in neon else M_TXT)))
             M = rot.copy(); M.translation = base + right * (cx * em) + up * (0.25 * em) + nrm * offs * (d / 2 + 0.012)
             ob.matrix_world = M
-            WORDS.append((ob, t))
+            if register: WORDS.append((ob, t))
+            else: SIGNS.append(ob)
 
 X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
 NX, NY, NZ = (-1, 0, 0), (0, -1, 0), (0, 0, -1)
@@ -590,6 +779,12 @@ phrase([['شماره', 'یک'], ['بیداره']], [18.67, 19.05, 19.19], (RX1, 
 phrase([['شب', 'که', 'میشه'], ['بگو،']], [20.78, 21.27, 21.47, 22.23], (RX0, 8.6, 1.95), Y, Z, 0.52)
 phrase([['با', 'کی'], ['بخوابم؟']], [23.37, 23.63, 23.97], (-0.55, 8.75, 0.012), X, Y, 0.6, reds=('کی', 'بخوابم؟'))
 
+for _ob, _t in WORDS:
+    if 16.0 < _t < 17.5:
+        f1 = int(round((25.6 - T0) * FPS)) + 1
+        for _f, _s in [(f1, 1.0), (f1 + 5, 0.0)]:
+            pass
+BEDW = [o for o, t in WORDS if 16.0 < t < 17.5]
 LINES = {l['i']: l for l in json.load(open(ROOT + '/lines.json', encoding='utf-8'))}
 # kind: F floor, C ceiling, L wall facing +X, R wall facing -X, A wall facing -Y, B wall facing +Y,
 #       S standing on floor facing -Y, SX standing facing -X, SKY floating facing -Y, BF flat on bed (reads from -X)
@@ -600,32 +795,135 @@ BTU = (-1.8, 1.8, 60.5, 111.6, Z0 + 0.9, Z0 + TH - 0.35)
 BP = (P0 + 0.35, P1 - 0.35, PY0 + 0.35, PY1 - 0.3, 0.9, 2.45)
 BR = (RFX0 + 0.6, RFX1 - 0.6, RFY0 + 0.6, RFY1 - 0.6, 1.1, 8.0)
 BFLY = (60, 140, 30, 360, -2.0, 12.0)
+# ---- v7: fly-over is a chain of set pieces; the lead is in every one of them
+MG = Merge()
 FLY = {}
-HERO = []   # (kind, centre) hero buildings carrying text in the fly-over
-for k, i in enumerate(range(56, 75)):
-    y = 58.0 + 12.0 * k
-    pat = k % 4
-    if pat == 0:
-        FLY[i] = ('SKY', (OX + (-1.4 if k % 8 else 1.4), y, 2.2 + 1.0 * ((k // 2) % 2)), 5.2, 0.85, [], BFLY)
-    elif pat == 1:   # facade of a left hero tower, seen from the lane
-        HERO.append(('L', y)); FLY[i] = ('L', (OX - 5.0, y, 1.5), 5.0, 0.8, [], BFLY)
-    elif pat == 2:   # text lying on a low hero roof below the camera
-        HERO.append(('F', y)); FLY[i] = ('F', (OX + 1.0, y, -4.0 + 0.02), 5.2, 1.15, [], BFLY)
-    else:            # facade of a right hero tower
-        HERO.append(('R', y)); FLY[i] = ('R', (OX + 7.0, y, 1.5), 5.0, 0.8, [], BFLY)
-FLY[74] = ('SKY', (OX + 1.0, 58.0 + 12.0 * 18, 2.8), 6.0, 1.0, ['سیاهی'], BFLY)
-HERO = [h for h in HERO if h[1] < 58.0 + 12.0 * 18]
-for kind, y in HERO:
-    if kind == 'L':
-        bx((OX - 9.0, y, -20.0), (8.0, 9.0, 50.0), M_CITY, 'hero')
-    elif kind == 'R':
-        bx((OX + 11.0, y, -20.0), (8.0, 9.0, 50.0), M_CITY, 'hero')
-    else:
+REDS7 = {57: ['خل'], 58: ['نبینم'], 59: ['نگاتم'], 61: ['تکست'], 62: ['بالکنی'], 63: ['تنها'], 64: ['ده'],
+         65: ['مینویسم'], 66: ['خطریه'], 67: ['بخیه'], 68: ['دلخوره'], 69: ['دلهره'], 70: ['بی', 'تو'], 71: ['ول'],
+         72: ['فاصله'], 73: ['بری'], 74: ['سیاهی']}
+M_WINE = emit_mat('winq', (1.0, 0.68, 0.4), 2.2); M_WINC = emit_mat('winqc', (0.6, 0.72, 1.0), 1.6)
+M_WIND = flat_mat('wind', (0.015, 0.017, 0.02), 0.1)
+M_MURAL = tex_mat('mural', 'painted_plaster_wall', 0.35, (0.36, 0.33, 0.36), rough=0.9, bump=0.3)
+def win_grid(fx, nx, y, skip):
+    """window quads on a hero facade at x=fx (normal nx), leaving the lyric panel 'skip'=(dy,z0,z1) clear"""
+    for z in np.arange(-11.0, 5.0, 3.0):
+        for dy in np.arange(-3.9, 4.0, 2.6):
+            if abs(dy) < skip[0] and skip[1] < z + 1.0 and z < skip[2]: continue
+            m_ = M_WINE if rngc.random() < 0.45 else (M_WINC if rngc.random() < 0.25 else M_WIND)
+            x_ = fx + nx * 0.02; y0_, y1_ = y + dy - 0.55, y + dy + 0.55
+            pts = [(x_, y0_, z), (x_, y1_, z), (x_, y1_, z + 1.4), (x_, y0_, z + 1.4)]
+            quad('hwin', pts if nx < 0 else pts[::-1], m_)
+def lwin(i):
+    a = LINES[i]['times'][0] - 1.3
+    b = LINES[i + 1]['times'][0] - 0.45 if i + 1 in LINES else a + 6
+    return a, b
+def rim(pos, e=220, col=(0.55, 0.7, 1.0), r=0.25):
+    L_ = bpy.data.lights.new('rim', 'POINT'); L_.energy = e; L_.color = col; L_.shadow_soft_size = r
+    o_ = bpy.data.objects.new('rim', L_); o_.location = pos; sc.collection.objects.link(o_)
+for i, kd, y in HROWS:
+    reds = REDS7.get(i, [])
+    ta, tb = lwin(i)
+    if kd == 'F':
+        RZ = -4.0
         bx((OX + 1.0, y, -25.0), (10.0, 10.0, 42.0), M_CONC, 'hero')
-        for dx in (-4.9, 4.9):
-            bx((OX + 1.0 + dx, y, -3.5), (0.25, 10.0, 1.0), M_BRICK)
-        L_ = bpy.data.lights.new('herol', 'POINT'); L_.energy = 900; L_.color = (1.0, 0.7, 0.45)
-        o_ = bpy.data.objects.new('herol', L_); o_.location = (OX + 3.5, y - 3.0, -1.5); sc.collection.objects.link(o_)
+        for dx in (-4.9, 4.9): bx((OX + 1.0 + dx, y, RZ + 0.5), (0.25, 10.0, 1.0), M_BRICK)
+        bx((OX + 1.0, y + 4.9, RZ + 0.5), (10.0, 0.25, 1.0), M_BRICK)
+        MG.box((OX - 2.6, y + 3.6, RZ + 0.5), (0.95, 0.95, 1.0), 2); MG.box((OX - 2.6, y + 2.85, RZ + 0.35), (0.45, 0.6, 0.45), 2)
+        MG.box((OX + 4.4, y + 3.6, RZ + 0.2), (1.1, 1.1, 0.4), 0); MG.cyl((OX + 4.4, y + 3.6, RZ + 1.05), 0.5, 1.3, 3)
+        MG.cyl((OX + 4.7, y - 3.8, RZ + 0.6), 0.03, 1.2, 5, 6); MG.cyl((OX + 4.7, y - 3.7, RZ + 1.25), 0.4, 0.06, 4, 16, Matrix.Rotation(1.1, 4, 'X'))
+        L_ = bpy.data.lights.new('herol', 'POINT'); L_.energy = 650; L_.color = (1.0, 0.7, 0.45); L_.shadow_soft_size = 0.4
+        o_ = bpy.data.objects.new('herol', L_); o_.location = (OX + 3.5, y - 3.0, RZ + 2.4); sc.collection.objects.link(o_)
+        FLY[i] = ('F', (OX + 0.6, y - 0.7, RZ + 0.02), 4.8, 1.0, reds, BFLY)
+        lx, ly = OX + 1.9, y + 1.5
+        rim((lx + 0.3, ly + 2.2, RZ + 2.3), 260)
+        if i == 58:   # a bed alone on the roof - "I want to sleep and not see"
+            load_model('GothicBed_01', (OX + 2.6, y + 2.6), bed_rot, length=2.1, zfloor=RZ)
+            bpy.context.view_layer.update(); dg = bpy.context.evaluated_depsgraph_get()
+            btop = top_at(OX + 2.6, y + 2.5, RZ + 2.0)
+            lead((OX + 1.95, y + 2.3, btop - 0.8), 90, 'sitbed', ta, tb, f'lead_f{i}')
+        elif i == 65:  # writing at a desk on the roof
+            load_model('WoodenTable_01', (lx + 0.73, ly), math.pi / 2, length=1.1, zfloor=RZ)
+            load_model('WoodenChair_01', (lx + 0.08, ly), -math.pi / 2, height=0.95, zfloor=RZ)
+            load_model('binder_notebook', (lx + 0.63, ly - 0.1), 0.3, length=0.3, zfloor=RZ + (thi.z - tlo.z))
+            lead((lx, ly, RZ - 0.33), -90, 'write', ta, tb, f'lead_f{i}')
+            sp_ = bpy.data.lights.new('rdesk', 'SPOT'); sp_.energy = 80; sp_.spot_size = 1.2; sp_.color = (1, 0.8, 0.55)
+            so_ = bpy.data.objects.new('rdesk', sp_); so_.location = (lx + 0.9, ly + 0.3, RZ + 1.4); sc.collection.objects.link(so_)
+            so_.rotation_euler = (math.radians(25), 0, math.radians(40))
+        elif i == 61:  # phone in hand, cold screen light on the hood
+            lead((lx, ly, RZ), 0, 'phone', ta, tb, f'lead_f{i}')
+            pl_ = bpy.data.lights.new('phl', 'POINT'); pl_.energy = 18; pl_.color = (0.6, 0.75, 1.0); pl_.shadow_soft_size = 0.05
+            po_ = bpy.data.objects.new('phl', pl_); po_.location = (lx - 0.15, ly + 0.4, RZ + 1.35); sc.collection.objects.link(po_)
+        elif i == 70:
+            lead((lx, ly, RZ), 20, 'smoke', ta, tb, f'lead_f{i}')
+        else:
+            lead((lx, ly, RZ), 0 if i != 68 else 30, 'headdown' if i in (68, 73) else 'stand', ta, tb, f'lead_f{i}')
+    elif kd in ('L', 'R'):
+        s_ = 1 if kd == 'L' else -1
+        fx = OX + 1.0 - 6.0 * s_          # facade x (95 / 107)
+        bx((fx - s_ * 4.0, y, -20.0), (8.0, 9.0, 50.0), M_BRICK, 'hero')
+        if False: quad('mural', [(fx + s_ * 0.01, y - 3.3, -0.9), (fx + s_ * 0.01, y + 3.3, -0.9), (fx + s_ * 0.01, y + 3.3, 3.6), (fx + s_ * 0.01, y - 3.3, 3.6)][::(1 if s_ < 0 else -1)], M_MURAL)
+        win_grid(fx, s_, y, (3.4, -2.6, 3.8))
+        roof_clutter(fx - s_ * 4.0, y, 8.0, 9.0, 5.0)
+        FLY[i] = (kd, (fx, y, 1.6), 5.0, 0.8, reds, BFLY)
+        # balcony right under the lyric, the lead leaning on its rail
+        zb = -1.75
+        MG.box((fx + s_ * 0.6, y, zb), (1.2, 2.4, 0.14), 0)
+        MG.box((fx + s_ * 1.18, y, zb + 0.95), (0.05, 2.4, 0.05), 1)
+        for yy_ in np.arange(-1.15, 1.2, 0.13): MG.box((fx + s_ * 1.18, y + yy_, zb + 0.5), (0.02, 0.02, 0.9), 1)
+        for sg in (-1, 1):
+            MG.box((fx + s_ * 0.6, y + sg * 1.18, zb + 0.95), (1.2, 0.05, 0.05), 1)
+            for xx_ in np.arange(0.1, 1.2, 0.13): MG.box((fx + s_ * xx_, y + sg * 1.18, zb + 0.5), (0.02, 0.02, 0.9), 1)
+        MG.box((fx + s_ * 0.45, y - 0.85, zb + 0.4), (0.6, 0.6, 0.7), 2)
+        lead((fx + s_ * 0.62, y + 0.35, zb + 0.07), -90 * s_, 'rail', ta, tb, f'lead_{kd}{i}')
+        rim((fx + s_ * 0.25, y + 1.1, zb + 2.4), 140, (1.0, 0.7, 0.45))
+        A_ = bpy.data.lights.new('facl', 'AREA'); A_.energy = 260; A_.size = 3.0; A_.color = (1.0, 0.72, 0.48)
+        ao_ = bpy.data.objects.new('facl', A_); ao_.location = (fx + s_ * 3.2, y - 1.0, 2.2); sc.collection.objects.link(ao_)
+        ao_.rotation_euler = (0, math.radians(-90 * s_ + 0), 0)
+        ao_.rotation_euler = Vector((-s_, 0.25, -0.2)).to_track_quat('-Z', 'Y').to_euler()
+    else:   # SKY = rooftop billboard
+        RZ = -3.0; big = (i == 74)
+        bx((OX + 1.0, y + 1.0, -24.0), (10.0, 8.0, 42.0), M_CONC, 'hero')
+        for dx in (-4.9, 4.9): bx((OX + 1.0 + dx, y + 1.0, RZ + 0.5), (0.25, 8.0, 1.0), M_BRICK)
+        cz = RZ + (3.2 if big else 2.7)
+        pw = 6.6 if big else 5.6; ph = 2.6 if big else 2.1
+        MG.box((OX + 1.0, y + 0.2, cz), (pw, 0.12, ph), 1)
+        for dx in (-pw / 2 + 0.4, pw / 2 - 0.4):
+            MG.box((OX + 1.0 + dx, y + 0.35, (RZ + cz - ph / 2) / 2), (0.12, 0.12, cz - ph / 2 - RZ), 5)
+            MG.box((OX + 1.0 + dx, y + 0.9, (RZ + cz) / 2), (0.1, 0.1, cz - RZ), 5)
+        MG.box((OX + 1.0, y + 0.35, cz - ph / 2 - 0.05), (pw, 0.5, 0.06), 5)
+        for dx in (-1.8, 1.8):
+            sp_ = bpy.data.lights.new('bbl', 'SPOT'); sp_.energy = 170; sp_.spot_size = 1.3; sp_.color = (1.0, 0.75, 0.5); sp_.shadow_soft_size = 0.1
+            so_ = bpy.data.objects.new('bbl', sp_); so_.location = (OX + 1.0 + dx, y - 0.9, cz - ph / 2 - 0.1); sc.collection.objects.link(so_)
+            so_.rotation_euler = Vector((0, 0.45, 1)).to_track_quat('-Z', 'Y').to_euler()
+        FLY[i] = ('SKY', (OX + 1.0, y + 0.05, cz), pw - 0.6, 0.9 if big else 0.72, reds, BFLY)
+        rim((OX + 1.0 - pw / 2 + 1.3, y - 0.3, RZ + 2.2), 200)
+        lead((OX + 1.0 - pw / 2 + 1.1, y - 1.3, RZ), 0, 'headdown' if i in (63, 67) else 'stand', ta, tb, f'lead_b{i}')
+MG.done('herodetail')
+# rooftop neon signs over the corridor (Persian shop/brand words), some buzzing
+SIGNW = ['داروخانه', 'نانوایی', 'سوپرمارکت', 'کبابی', 'آژانس', 'هتل', 'کافه', 'بیمه', 'خیاطی', 'آرایشگاه', 'پیتزا', 'لبنیات', 'تعمیرات', 'موبایل']
+NEONC = [(1.0, 0.15, 0.2), (0.2, 0.9, 1.0), (0.3, 1.0, 0.45), (1.0, 0.55, 0.15), (0.85, 0.3, 1.0)]
+NEONM = [emit_mat(f'neonsign{k}', c, 6.0) for k, c in enumerate(NEONC)]
+cand = [b for b in BLD if 92 - 14 < b[0] < 110 + 14 and 40 < b[1] < 330 and -8 < b[4] < 8 and abs(b[0] - (OX + 1)) > 10]
+rngs = np.random.default_rng(11)
+for k, (cx, cy, sx_, sy_, top) in enumerate(cand[::3][:26]):
+    w = SIGNW[k % len(SIGNW)]
+    em_ = 1.1; wd = G[w]['w'] * em_
+    side = 1 if cx < OX + 1 else -1           # face the lane
+    fx = cx + side * (sx_ / 2 - 0.6)
+    z0 = top + 0.9
+    for dy in (-wd / 2 + 0.2, wd / 2 - 0.2):
+        cyl('spost', (fx, cy + dy, top + 0.5), 0.04, 1.0 + em_ * 0.9, M_METAL, 6)
+    mat_ = NEONM[int(rngs.integers(0, len(NEONM)))]
+    phrase([[w]], [0.0], (fx + side * 0.05, cy, z0 + 0.25 * em_), (0, -side, 0), Z, em_, mat=mat_, register=False, depth=0.06)
+    if rngs.random() < 0.4:   # this one buzzes: its own copy of the material flickers
+        m2 = mat_.copy(); SIGNS[-1].data.materials[0] = m2
+        em_node = [n for n in m2.node_tree.nodes if n.type == 'EMISSION'][0]
+        for f_ in range(1, NF + 1, 3):
+            tt_ = (f_ - 1) / FPS
+            v_ = 6.0 if (math.sin(tt_ * 3.1 + k) + math.sin(tt_ * 11.7 + 2 * k)) > -1.35 else 0.4
+            em_node.inputs['Strength'].default_value = v_; em_node.inputs['Strength'].keyframe_insert('default_value', frame=f_)
+    pl_ = bpy.data.lights.new('nl', 'POINT'); pl_.energy = 120; pl_.color = NEONC[0] if False else mat_.node_tree.nodes['Emission'].inputs['Color'].default_value[:3]
+    po_ = bpy.data.objects.new('nl', pl_); po_.location = (fx + side * 0.8, cy, z0 + 0.4); sc.collection.objects.link(po_)
 LAY = {
     6: ('C', (1.2, 9.25, RH), 1.8, 0.34, ['جهنم'], BA1),
     7: ('C', (-1.0, 7.9, RH), 1.9, 0.36, ['سقفمون'], BA1),
@@ -664,7 +962,7 @@ LAY = {
     40: ('B', (OX - 1.0, PY0 + 0.02, 1.65), 2.2, 0.34, ['دود'], BP),
     41: ('R', (P1, 1.15, 1.9), 1.7, 0.32, ['دیوونه'], BP),
     42: ('F', (OX - 0.7, 3.4, 0), 1.9, 0.36, ['خفه'], BP),
-    43: ('BF', (OX + 1.75, 2.9, BED_TOP2 + 0.012), 1.5, 0.26, ['خون'], BP),
+    43: ('BF', (OX + 1.75, 2.9, BED_TOP2 + 0.012), 1.5, 0.26, ['خون'], BP, (OX + 0.85, 3.45, BED_TOP2 + 1.55)),
     44: ('B', (OX + 1.3, PY0 + 0.02, 1.7), 1.6, 0.30, ['بمون'], BP),
     45: ('C', (OX - 0.3, 1.6, PH), 1.8, 0.30, ['گناهِ'], BP),
     46: ('L', (P0, 1.1, 1.65), 1.4, 0.28, ['قرص'], BP),
@@ -710,10 +1008,20 @@ for i in range(6, 83):
     camo = spec[6] if len(spec) > 6 else None
     words = [w for w in l['words'] if w in G]
     times = [t - 0.08 for t in l['times']][:len(words)]
-    lines, width = wrap(words, em, wmax)
-    n = len(lines); lh = 1.02
-    hgt = (n - 1) * lh * em + em
     right, up = KIND[kind]
+    # v7: shrink the lyric until the (wall-clamped) camera can frame it with a margin
+    for _it in range(4):
+        lines, width = wrap(words, em, wmax)
+        n = len(lines); lh = 1.02
+        hgt = (n - 1) * lh * em + em
+        if camo is not None or kind in ('F', 'BF', 'C'): break
+        cen_ = Vector(anc) + (Vector((0, 0, hgt / 2 + 0.06)) if kind in ('S', 'SX') else Vector())
+        p_, tg_ = cam_for(cen_, Vector(NORM[kind]), width, hgt, bnd, kind)
+        dist = abs((cen_ - p_).dot(Vector(NORM[kind])))
+        vis = 1.19 * dist
+        if width * 1.15 <= vis or em < 0.2: break
+        f_ = max(0.6, vis / (width * 1.15)); em *= f_; wmax *= f_
+    if i in CHORUS_LINES: pass
     upv = Vector(up)
     centre = Vector(anc)
     if kind in ('S', 'SX'):
@@ -721,7 +1029,7 @@ for i in range(6, 83):
     origin = centre + upv * ((n - 1) * lh * em / 2) - upv * (0.25 * em) + upv * (0.25 * em) - upv * 0.0
     origin = centre + upv * ((n - 1) * lh * em / 2 - 0.25 * em)
     _n0 = len(WORDS)
-    phrase(lines, times, origin, right, up, em, reds=() if reds == 'ALL' else tuple(reds), allred=(reds == 'ALL'), offs=1.0)
+    phrase(lines, times, origin, right, up, em, reds=() if reds == 'ALL' else tuple(reds), allred=(reds == 'ALL'), offs=1.0, neon=(HOOK if i in CHORUS_LINES else ()))
     LINEOBJ[i] = (kind, [w for w, _ in WORDS[_n0:]], centre)
     SHOTS.append((i, centre, Vector(NORM[kind]), width, hgt, bnd, camo, kind, times))
 
@@ -753,11 +1061,32 @@ for ob in LINEOBJ[82][1]:
     ob.scale = (1, 1, 1); ob.keyframe_insert('scale', frame=f1)
     ob.scale = (0, 0, 0); ob.keyframe_insert('scale', frame=f1 + 10)
 _n0 = len(WORDS)
-phrase([['شب', 'که', 'میشه']], [333.2, 333.6, 334.0], (101.0, 340.6, -3.0 + 0.02), X, Y, 1.7, allred=True)
+phrase([['شب', 'که', 'میشه']], [333.2, 333.6, 334.0], (101.2, 341.2, -3.0 + 0.02), X, Y, 1.35, allred=True)
 for ob, t in WORDS[_n0:]:
     f0 = int(round((t - T0) * FPS)) + 1
     for f, sc_ in [(1, 0.0), (f0 - 3, 0.0), (f0 + 3, 1.12), (f0 + 7, 1.0)]:
         ob.scale = (sc_, sc_, sc_); ob.keyframe_insert('scale', frame=max(1, f))
+# ---- v7: lyrics breathe with the kick; the hook neon flares hardest in the choruses
+BEATS = json.load(open(ROOT + '/beats.json'))
+CHW = [(26.0, 56.0), (188.5, 216.0), (297.0, 326.0)]
+for m_, base, amp in [(M_TXT, 0.45, 0.35), (M_RED, 0.75, 0.5), (M_NEON, 1.1, 1.6)]:
+    sock = m_.node_tree.nodes['Principled BSDF'].inputs['Emission Strength']
+    lastf = -10
+    for bt, st in zip(BEATS['beats'], BEATS['strength']):
+        f0 = int(round((bt - T0) * FPS)) + 1
+        if f0 <= lastf + 3: continue
+        ch = any(a <= bt <= b for a, b in CHW)
+        a_ = amp * (1.0 if ch else 0.3) * min(1.0, 0.4 + st)
+        for f_, v_ in [(f0 - 1, base), (f0, base + a_), (f0 + 6, base)]:
+            sock.default_value = v_; sock.keyframe_insert('default_value', frame=max(1, f_))
+        lastf = f0
+    sock.default_value = base
+
+# v7: bed lyric leaves after the room shots (it sat cropped at the frame edge)
+for ob in BEDW:
+    f1 = int(round((25.6 - T0) * FPS)) + 1
+    ob.scale = (1, 1, 1); ob.keyframe_insert('scale', frame=f1)
+    ob.scale = (0, 0, 0); ob.keyframe_insert('scale', frame=f1 + 5)
 
 # ======================================================================
 # CAMERA
@@ -795,38 +1124,6 @@ VIA = {  # extra keys inserted before the shot of line i: list of (dt before sho
 }
 CUTS = {35}  # shot starts with a hard cut (hidden by a dip to black in post)
 
-def clampb(p, b):
-    return Vector((min(max(p.x, b[0]), b[1]), min(max(p.y, b[2]), b[3]), min(max(p.z, b[4]), b[5])))
-
-def cam_for(centre, nrm, width, hgt, bnd, kind):
-    d = min(max(1.05 * max(width, hgt * 1.7) + 0.35, 1.25), 11.0)
-    c = Vector(centre)
-    if kind in ('F', 'BF'):
-        if kind == 'BF':
-            p = c + Vector((-1.05, -0.1, 1.25))
-        else:
-            back = max(1.2, 0.72 * width); up = min(max(0.85 * width, 1.45), 3.6)
-            p = c + Vector((0, -back, up))
-        tg = c + Vector((0, 0.15, 0)) if kind == 'F' else c
-        return clampb(p, bnd), tg
-    if kind == 'C':
-        return clampb(c + Vector((0, -0.55 * width - 0.2, -1.45)), bnd), c
-    if kind in ('L', 'R'):
-        s = 1 if kind == 'L' else -1
-        p = c + Vector((s * d, -0.3 * d, -0.05))
-        q = clampb(p, bnd)
-        lost = abs(p.x - q.x)
-        q.y -= lost * 0.9
-        return clampb(q, bnd), c
-    if kind in ('A', 'S', 'SKY'):
-        p = c + Vector((0, -d, 0.25 if kind != 'SKY' else 0.35))
-        return clampb(p, bnd), c
-    if kind == 'B':
-        return clampb(c + Vector((0, d, 0)), bnd), c
-    if kind == 'SX':
-        return clampb(c + Vector((-d, 0, 0.5)), bnd), c
-    return clampb(c - Vector(nrm) * -d, bnd), c
-
 TT = []
 for idx, (i, centre, nrm, width, hgt, bnd, camo, kind, times) in enumerate(SHOTS):
     nxt = SHOTS[idx + 1][8][0] if idx + 1 < len(SHOTS) else T_END + 1
@@ -861,6 +1158,35 @@ for idx, (i, centre, nrm, width, hgt, bnd, camo, kind, times) in enumerate(SHOTS
     K.append((tB, tuple(p2), tuple(tg), 'hold'))
     last = tB
 K.sort(key=lambda k: k[0])
+# v7 ending: after the last line drops, rise and pull back - lead, red title and the dark city in one frame
+K = [k for k in K if k[0] < 330.4]
+K += [(331.6, (101.2, 334.6, 0.9), (101.3, 340.4, -2.8), 'move'),
+      (334.6, (101.3, 335.6, 0.7), (101.3, 341.0, -2.9), 'hold'),
+      (346.5, (101.1, 334.0, 3.9), (101.3, 342.0, -2.2), 'move')]
+K.sort(key=lambda k: k[0])
+# v7 inserts: close shots cut into instrumental gaps (t0, t1, cam pos, target, lens mm)
+INSERTS = [
+    (130.3, 133.4, (-1.9, 110.7, Z0 + 0.55), (-0.75, 109.5, Z0 + 1.45), 28),          # through the cage bars, head down
+    (154.45, 156.15, (OX + 0.7, 3.8, n2hi.z + 0.38), (OX + 0.38, 4.23, n2hi.z), 40),   # phone glowing next to the ashtray
+    (193.25, 195.45, (OX + 2.2, 22.2, 2.15), (OX + 3.5, 26.8, 1.3), 26),            # over the shoulder: lead, city, Milad
+    (200.85, 202.75, (OX + 4.1, 23.35, 1.78), (OX + 3.15, 24.9, 1.5), 40),            # hood profile, smoke
+]
+def insert_at(t):
+    for a, b, p_, t_, l_ in INSERTS:
+        if a <= t < b:
+            u = (t - a) / (b - a)
+            p_ = Vector(p_); t_ = Vector(t_)
+            return p_ + (t_ - p_).normalized() * 0.18 * u, t_, l_
+    return None
+BT = json.load(open(ROOT + '/beats.json'))
+def lens_punch(t):
+    # tiny push on strong kicks inside the choruses
+    out = 0.0
+    for bt, st in zip(BT['beats'], BT['strength']):
+        if bt > t: break
+        if t - bt < 0.25 and st > 0.55 and any(a <= bt <= b for a, b in [(26.0, 56.0), (188.5, 216.0), (297.0, 326.0)]):
+            out = max(out, (1 - (t - bt) / 0.25) * 1.2)
+    return out
 
 def interp(t):
     ts = [k[0] for k in K]
@@ -892,6 +1218,10 @@ prevq = None
 for f in range(1, NF + 1):
     t = T0 + (f - 1) / FPS
     p, tg = interp(t)
+    ins = insert_at(t)
+    lens_f = 17.0 + lens_punch(t)
+    if ins is not None:
+        p, tg, lens_f = ins[0], ins[1], ins[2]
     speed = (p - prev).length * FPS if prev is not None else 0.0; prev = p.copy()
     walk = min(speed / 0.6, 1.0) if speed < 6 else 0.0
     p = p + Vector((nx[f] * 0.25 + 0.012 * walk * math.sin(t * 2 * math.pi * 0.95), ny[f] * 0.2, nz[f] * 0.25 + 0.018 * walk * abs(math.sin(t * 2 * math.pi * 0.95))))
@@ -903,9 +1233,38 @@ for f in range(1, NF + 1):
     prevq = q.copy()
     cam.location = p; cam.rotation_euler = q
     cam.keyframe_insert('location', frame=f); cam.keyframe_insert('rotation_euler', frame=f)
+    cd.lens = lens_f; cd.keyframe_insert('lens', frame=f)
     CAMLOG.append((round(t, 3), tuple(round(v, 3) for v in p)))
 for fc in cam.animation_data.action.fcurves:
     for kp in fc.keyframe_points: kp.interpolation = 'LINEAR'
+for fc in cd.animation_data.action.fcurves:
+    for kp in fc.keyframe_points: kp.interpolation = 'CONSTANT'
+# v7: a lyric the camera is about to fly through disappears first (no white blobs across the lens)
+LEND = {}
+for i_, (kind_, obs_, c_) in LINEOBJ.items():
+    for ob_ in obs_: LEND[ob_.name] = LINES[i_]['times'][-1] + 0.8
+CPOS = np.array([c[1] for c in CAMLOG])
+nh = 0
+for ob, t in WORDS:
+    tend = LEND.get(ob.name, t + 2.5)
+    loc = np.array(ob.matrix_world.translation[:])
+    bb_ = np.array([v[:] for v in ob.bound_box]); em_ = max(float((bb_.max(0) - bb_.min(0)).max()), 0.3)
+    f0 = int(round((tend - T0) * FPS)) + 1
+    if f0 >= len(CPOS): continue
+    dd = np.linalg.norm(CPOS[f0:] - loc, axis=1)
+    hit = np.where(dd < max(0.9, 0.75 * em_))[0]
+    if not len(hit): continue
+    fh = f0 + int(hit[0]) + 1 - 5
+    fh = max(fh, f0)
+    fc = ob.animation_data.action.fcurves
+    sx_fc = [c for c in fc if c.data_path == 'scale' and c.array_index == 0]
+    if sx_fc and sx_fc[0].evaluate(fh) < 0.05: continue   # already hidden (HIDE) - don't bring it back
+    for c_ in [c for c in fc if c.data_path == 'scale']:
+        for kp in [k for k in c_.keyframe_points if k.co.x >= fh]: c_.keyframe_points.remove(kp)
+    ob.scale = (1, 1, 1); ob.keyframe_insert('scale', frame=fh)
+    ob.scale = (0, 0, 0); ob.keyframe_insert('scale', frame=fh + 4)
+    nh += 1
+print('v7 hidden near-camera words', nh)
 json.dump({'keys': [(k[0], k[1], k[2], k[3]) for k in K]}, open(ROOT + '/camkeys.json', 'w'))
 # ---------------- run ----------------
 sc.frame_start, sc.frame_end = 1, NF

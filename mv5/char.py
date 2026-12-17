@@ -68,33 +68,42 @@ def add_lead(sc, loc, face_deg, pose='stand', action=None, act_frames=None, scal
     root = bpy.data.objects.new(name, None); sc.collection.objects.link(root)
     arm.parent = root
     # ---- materials by rest-pose region
-    M = [_mat('hoodie', (0.045, 0.045, 0.05), 0.9, 0.3), _mat('jeans', (0.035, 0.045, 0.07), 0.8),
-         _mat('shoe', (0.55, 0.55, 0.53), 0.6), _mat('skin', (0.42, 0.29, 0.22), 0.6), _mat('shadowface', (0.012, 0.01, 0.01), 0.9)]
+    M = [_mat('hoodie', (0.04, 0.04, 0.045), 0.92, 0.12), _mat('jeans', (0.035, 0.045, 0.07), 0.8),
+         _mat('shoe', (0.18, 0.18, 0.18), 0.6), _mat('skin', (0.42, 0.29, 0.22), 0.6), _mat('shadowface', (0.012, 0.01, 0.01), 0.9)]
     body.data.materials.clear()
     for m in M: body.data.materials.append(m)
     vs = body.data.vertices
     for p in body.data.polygons:
         c = sum((vs[i].co for i in p.vertices), Vector()) / len(p.vertices)
-        if c.z > 1.47 and abs(c.x) < 0.13: k = 4
+        if c.z > 1.45 and c.y < 0.04 and abs(c.x) < 0.16: k = 4   # v7: whole front of the head in shadow
         elif abs(c.x) > 0.5 and c.z < 1.12: k = 3
         elif c.z > 0.84: k = 0
         elif c.z > 0.11: k = 1
         else: k = 2
         p.material_index = k
     # ---- hood: open-front shell, parented to head bone
-    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=28, v_segments=18, radius=1.0)
+    # v7 hood: bigger, peaked at the back, folds, a drape that falls onto the shoulders, dark lining
+    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=36, v_segments=24, radius=1.0)
     for v in bm.verts:
-        v.co = Vector((v.co.x * 0.128, v.co.y * 0.15 - 0.004, v.co.z * 0.16))
-    kill = [f for f in bm.faces if f.calc_center_median().y < -0.105 and f.calc_center_median().z > -0.11]
+        x, y, z = v.co
+        sx, sy, sz = 0.138, 0.165, 0.172
+        fl = 1.0 + max(0.0, -z - 0.35) * 1.1            # flare below the jaw
+        px, py, pz = x * sx * fl, y * sy * fl - 0.006, z * sz * (1.12 if z < 0 else 1.0)
+        py += 0.03 * max(0.0, y) * max(0.0, z) ** 1.5     # peak at back-top
+        pz += 0.012 * max(0.0, y) * max(0.0, z)
+        fold = 0.005 * math.sin(11 * math.atan2(x, z + 1e-6) + 6 * y) + 0.003 * math.sin(17 * y + 5 * x)
+        n = Vector((px, py, pz)).normalized()
+        v.co = Vector((px, py, pz)) + n * fold
+    kill = [f for f in bm.faces if f.calc_center_median().y < -0.112 and f.calc_center_median().z > -0.115]
     bmesh.ops.delete(bm, geom=kill, context='FACES')
-    kill = [f for f in bm.faces if f.calc_center_median().z < -0.13]
+    kill = [f for f in bm.faces if f.calc_center_median().z < -0.205]
     bmesh.ops.delete(bm, geom=kill, context='FACES')
     me = bpy.data.meshes.new('hood'); bm.to_mesh(me); bm.free()
     hood = bpy.data.objects.new('hood', me); sc.collection.objects.link(hood)
     for pg in me.polygons: pg.use_smooth = True
-    sol = hood.modifiers.new('s', 'SOLIDIFY'); sol.thickness = 0.018
+    sol = hood.modifiers.new('s', 'SOLIDIFY'); sol.thickness = 0.022; sol.material_offset = 1; sol.material_offset_rim = 1
     hood.modifiers.new('ss', 'SUBSURF').levels = 1
-    me.materials.append(M[0])
+    me.materials.append(M[0]); me.materials.append(_mat('hoodin', (0.004, 0.004, 0.005), 1.0))
     hood.parent = arm; hood.parent_type = 'BONE'; hood.parent_bone = 'head'
     bpy.context.view_layer.update()
     hb = arm.data.bones['head']
